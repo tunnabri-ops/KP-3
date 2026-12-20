@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KP-3 studio — verifiable knowledge packs</title>
+<style>
+  :root { color-scheme: light dark; --line: #8884; --accent: #2563eb; }
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, sans-serif; margin: 0 auto; max-width: 880px; padding: 24px 16px 64px; line-height: 1.5; }
+  h1 { font-size: 1.6rem; margin-bottom: 4px; }
+  .sub { opacity: .75; margin-top: 0; }
+  section { border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin: 16px 0; }
+  label { display: block; font-weight: 600; margin: 10px 0 4px; }
+  input, textarea { width: 100%; padding: 8px; border: 1px solid var(--line); border-radius: 8px; font: inherit; background: transparent; color: inherit; }
+  textarea { min-height: 110px; }
+  button { margin: 10px 8px 0 0; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: inherit; cursor: pointer; font: inherit; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  code, pre { font-family: ui-monospace, monospace; font-size: .85em; word-break: break-all; }
+  pre { white-space: pre-wrap; border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
+  .ok { color: #16a34a; font-weight: 700; }
+  .bad { color: #dc2626; font-weight: 700; }
+  .chunk { border-left: 3px solid var(--accent); padding: 4px 0 4px 12px; margin: 12px 0; }
+  .meta { opacity: .75; font-size: .9em; }
+</style>
+</head>
+<body>
+<h1>KP-3 studio</h1>
+<p class="sub">Pack knowledge into one verifiable file, pin it by digest, query it with receipts.
+Verification proves the pack matches its pin — not that its contents are true.</p>
+
+<section>
+  <h2>1. Pack</h2>
+  <label for="name">Pack name</label>
+  <input id="name" value="my-knowledge">
+  <label for="docPath">Document path</label>
+  <input id="docPath" value="notes/first.md">
+  <label for="docText">Document text (Markdown or plain text)</label>
+  <textarea id="docText"># First note
+
+Write something worth sharing. Packing is deterministic: the same documents always produce the same pin.</textarea>
+  <div>
+    <button class="primary" id="packBtn">Pack document</button>
+    <button id="demoBtn">Load demo pack</button>
+    <button id="downloadBtn" disabled>Download pack file</button>
+  </div>
+  <p id="packInfo" class="meta">No pack yet.</p>
+</section>
+
+<section>
+  <h2>2. Verify</h2>
+  <label for="pin">Pin to check against (optional)</label>
+  <input id="pin" placeholder="sha256:…">
+  <div>
+    <button id="verifyBtn" disabled>Verify pack</button>
+    <button id="tamperBtn" disabled>Tamper with a chunk, then verify</button>
+  </div>
+  <p id="verifyInfo" class="meta">Pack or load a demo first.</p>
+</section>
+
+<section>
+  <h2>3. Query</h2>
+  <label for="query">Question</label>
+  <input id="query" value="what does verification prove">
+  <div><button class="primary" id="queryBtn" disabled>Query pack</button></div>
+  <div id="results"></div>
+  <p id="receiptInfo" class="meta"></p>
+</section>
+
+<script>
+let pack = null;
+const $ = (id) => document.getElementById(id);
+
+async function post(path, body) {
+  const res = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || res.status);
+  return data;
+}
+
+function showPack() {
+  $('packInfo').innerHTML = '<strong>' + pack.name + '</strong> — ' + pack.documents.length +
+    ' documents, ' + pack.chunks.length + ' chunks<br>Pin: <code>' + pack.pin + '</code>';
+  $('pin').value = pack.pin;
+  for (const id of ['downloadBtn', 'verifyBtn', 'tamperBtn', 'queryBtn']) $(id).disabled = false;
+  $('verifyInfo').textContent = 'Ready to verify.';
+  $('results').innerHTML = '';
+  $('receiptInfo').textContent = '';
+}
+
+$('packBtn').onclick = async () => {
+  try {
+    const data = await post('/api/pack', {
+      name: $('name').value,
+      documents: [{ path: $('docPath').value, text: $('docText').value }],
+      redactSecrets: true,
+    });
+    pack = data.pack;
+    showPack();
+    if (data.warnings.length) $('packInfo').innerHTML += '<br>Secret-shaped text was redacted before packing.';
+  } catch (err) { $('packInfo').textContent = 'Error: ' + err.message; }
+};
+
+$('demoBtn').onclick = async () => {
+  pack = (await (await fetch('/api/demo')).json()).pack;
+  showPack();
+};
+
+$('downloadBtn').onclick = () => {
+  const blob = new Blob([JSON.stringify(pack, null, 2) + '\n'], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = pack.name + '.kp3.json';
+  a.click();
+  URL.revokeObjectURL(a.href);
+};
+
+async function verify() {
+  const data = await post('/api/verify', { pack, pin: $('pin').value || undefined });
+  $('verifyInfo').innerHTML = data.ok
+    ? '<span class="ok">Verified.</span> Root <code>sha256:' + data.root + '</code>' + (data.pinMatch ? ' matches the pin.' : '.')
+    : '<span class="bad">Verification failed:</span><br>' + data.errors.map((e) => '• ' + e).join('<br>');
+}
+
+$('verifyBtn').onclick = () => verify().catch((e) => { $('verifyInfo').textContent = 'Error: ' + e.message; });
+
+$('tamperBtn').onclick = () => {
+  pack = JSON.parse(JSON.stringify(pack));
+  pack.chunks[0].text += ' (quietly edited)';
+  verify().catch((e) => { $('verifyInfo').textContent = 'Error: ' + e.message; });
+};
+
+$('queryBtn').onclick = async () => {
+  try {
+    const data = await post('/api/query', { pack, query: $('query').value, limit: 5 });
+    $('results').innerHTML = data.results.length
+      ? data.results.map((r) => '<div class="chunk"><div class="meta"><code>' + r.chunk + '</code> · score ' +
+          r.score + ' · matched: ' + r.matched.join(', ') + '</div><div></div></div>').join('')
+      : '<p>No chunk matched.</p>';
+    [...$('results').querySelectorAll('.chunk div:last-child')].forEach((el, i) => { el.textContent = data.results[i].text; });
+    $('receiptInfo').innerHTML = 'Receipt: <code>' + data.receipt.receiptId + '</code><br>' +
+      'Anyone with this pack can re-run the receipt and get exactly these results.';
+  } catch (err) { $('receiptInfo').textContent = 'Error: ' + err.message; }
+};
+</script>
+</body>
+</html>
