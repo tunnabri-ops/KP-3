@@ -1,0 +1,10 @@
+{
+  "name": "kp3",
+  "version": "1.0.0",
+  "description": "Pack knowledge into one verifiable file, pin it by digest, and query it with receipts. Deterministic, local-first, zero dependencies.",
+  "license": "MIT",
+  "bin": { "kp3": "src/cli.js" },
+  "scripts": { "start": "node src/cli.js serve", "test": "node --test" },
+  "engines": { "node": ">=18" },
+  "keywords": ["knowledge-base", "verifiable", "provenance", "ai-agents", "mcp", "local-first", "bm25", "zero-dependency"]
+}

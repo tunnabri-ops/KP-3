@@ -1,0 +1,4 @@
+node_modules/
+*.kp3.json
+receipt.json
+.DS_Store
